@@ -34,9 +34,11 @@ local InfoMessage = require("ui/widget/infomessage")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local LeftContainer = require("ui/widget/container/leftcontainer")
 local LineWidget = require("ui/widget/linewidget")
+local MovableContainer = require("ui/widget/container/movablecontainer")
 local NetworkMgr = require("ui/network/manager")
 local ProgressWidget = require("ui/widget/progresswidget")
 local RightContainer = require("ui/widget/container/rightcontainer")
+local ScrollTextWidget = require("ui/widget/scrolltextwidget")
 local TextBoxWidget = require("ui/widget/textboxwidget")
 local TextWidget = require("ui/widget/textwidget")
 local UIManager = require("ui/uimanager")
@@ -157,6 +159,187 @@ local function pillButton(text, callback, inverted, w_fixed, h_fixed)
             inner,
         },
     }
+end
+
+local FlashbackPopup = InputContainer:extend{
+    modal = true,
+    fb = nil,
+}
+
+function FlashbackPopup:init()
+    local fb = self.fb or {}
+    local sw, sh = Screen:getWidth(), Screen:getHeight()
+
+    if Device:isTouchDevice() then
+        self.ges_events.TapClose = {
+            GestureRange:new{
+                ges = "tap",
+                range = Geom:new{ x = 0, y = 0, w = sw, h = sh },
+            },
+        }
+    end
+    if Device:hasKeys() then
+        self.key_events.Close = { { Device.input.group.Back } }
+    end
+
+    local card_w = math.floor(sw * 0.84)
+    local pad_x = S(24)
+    local pad_y = S(20)
+    local inner_w = card_w - 2 * pad_x
+
+    local raw_q = type(fb.quote) == "string" and fb.quote:gsub("^%s+", ""):gsub("%s+$", "") or ""
+    local full_text = "“" .. raw_q .. "”"
+    local book = type(fb.book) == "string" and fb.book:gsub("^%s+", ""):gsub("%s+$", "") or ""
+    local author = type(fb.author) == "string" and fb.author:gsub("^%s+", ""):gsub("%s+$", "") or ""
+    local chapter = type(fb.chapter) == "string" and fb.chapter:gsub("^%s+", ""):gsub("%s+$", "") or ""
+    local date_str = type(fb.date) == "string" and fb.date:gsub("^%s+", ""):gsub("%s+$", "") or ""
+    local note_str = type(fb.note) == "string" and fb.note:gsub("^%s+", ""):gsub("%s+$", "") or ""
+    if chapter ~= "" and book ~= "" and chapter:lower() == book:lower() then
+        chapter = ""
+    end
+
+    local hdr_right = TextWidget:new{ text = date_str, face = sans(10), fgcolor = MUTED }
+    local header_row = splitRow(inner_w, label(_("Highlight Flashback")), hdr_right)
+
+    local bar_w = S(3)
+    local bar_gap = S(13)
+    local quote_w = inner_w - bar_w - bar_gap
+    local max_quote_h = math.floor(sh * 0.56)
+
+    local probe = TextBoxWidget:new{
+        text = full_text,
+        face = serifItalic(16),
+        fgcolor = BLACK,
+        width = quote_w,
+        line_height = 0.26,
+    }
+    local quote_body
+    local quote_h = probe:getSize().h
+    if quote_h <= max_quote_h then
+        quote_body = probe
+    else
+        probe:free()
+        quote_h = max_quote_h
+        quote_body = ScrollTextWidget:new{
+            text = full_text,
+            face = serifItalic(16),
+            fgcolor = BLACK,
+            width = quote_w,
+            height = max_quote_h,
+            dialog = self,
+        }
+    end
+
+    local quote_block = HorizontalGroup:new{
+        align = "center",
+        LineWidget:new{ background = BLACK, dimen = Geom:new{ w = bar_w, h = quote_h } },
+        HorizontalSpan:new{ width = bar_gap },
+        quote_body,
+    }
+
+    local meta_group = VerticalGroup:new{ align = "left" }
+    if book ~= "" then
+        table.insert(meta_group, TextBoxWidget:new{
+            text = book,
+            face = serifBold(14),
+            fgcolor = BLACK,
+            width = inner_w,
+            line_height = 0.14,
+        })
+    end
+    local sub_parts = {}
+    if author ~= "" then sub_parts[#sub_parts + 1] = author end
+    if chapter ~= "" then sub_parts[#sub_parts + 1] = chapter end
+    if #sub_parts > 0 then
+        if #meta_group > 0 then
+            table.insert(meta_group, VerticalSpan:new{ width = S(3) })
+        end
+        table.insert(meta_group, TextBoxWidget:new{
+            text = table.concat(sub_parts, "  ·  "),
+            face = sans(11),
+            fgcolor = GRAY,
+            width = inner_w,
+            line_height = 0.14,
+        })
+    end
+    if note_str ~= "" then
+        table.insert(meta_group, VerticalSpan:new{ width = S(8) })
+        table.insert(meta_group, TextBoxWidget:new{
+            text = _("Note: ") .. note_str,
+            face = sans(11),
+            fgcolor = GRAY,
+            width = inner_w,
+            line_height = 0.18,
+        })
+    end
+
+    local footer_row = splitRow(
+        inner_w,
+        TextWidget:new{ text = _("Tap outside to close"), face = sans(10), fgcolor = MUTED },
+        pillButton(_("Close"), function() self:onClose() end, true, S(96), S(34))
+    )
+
+    local col = VerticalGroup:new{
+        align = "left",
+        header_row,
+        VerticalSpan:new{ width = S(10) },
+        LineWidget:new{ background = RULE, dimen = Geom:new{ w = inner_w, h = S(1) } },
+        VerticalSpan:new{ width = S(16) },
+        quote_block,
+        VerticalSpan:new{ width = S(16) },
+        LineWidget:new{ background = RULE, dimen = Geom:new{ w = inner_w, h = S(1) } },
+        VerticalSpan:new{ width = S(12) },
+    }
+    if #meta_group > 0 then
+        table.insert(col, meta_group)
+        table.insert(col, VerticalSpan:new{ width = S(14) })
+    end
+    table.insert(col, footer_row)
+
+    local frame = FrameContainer:new{
+        background = WHITE,
+        color = BLACK,
+        bordersize = S(2),
+        radius = S(10),
+        padding_left = pad_x,
+        padding_right = pad_x,
+        padding_top = pad_y,
+        padding_bottom = pad_y,
+        col,
+    }
+    self.movable = MovableContainer:new{
+        frame,
+        unmovable = true,
+    }
+    self[1] = CenterContainer:new{
+        dimen = Screen:getSize(),
+        self.movable,
+    }
+end
+
+function FlashbackPopup:onShow()
+    UIManager:setDirty(self, function()
+        return "ui", self.movable.dimen
+    end)
+    return true
+end
+
+function FlashbackPopup:onCloseWidget()
+    UIManager:setDirty(nil, function()
+        return "ui", self.movable.dimen
+    end)
+end
+
+function FlashbackPopup:onClose()
+    UIManager:close(self)
+    return true
+end
+
+function FlashbackPopup:onTapClose(_, ges)
+    if self.movable and self.movable.dimen and ges.pos:notIntersectWith(self.movable.dimen) then
+        self:onClose()
+    end
+    return true
 end
 
 -- Dynamic offline-capable calendar computation from rolling 7-day cache ---
@@ -697,6 +880,13 @@ end
 
 -- 4. Daily Highlight Flashback Strip --------------------------------------
 
+function HomeScreen:showFlashbackPopup(fb)
+    if type(fb) ~= "table" or type(fb.quote) ~= "string" or fb.quote == "" then
+        return
+    end
+    UIManager:show(FlashbackPopup:new{ fb = fb })
+end
+
 function HomeScreen:flashbackSection()
     if self.settings and self.settings.show_quote == false then
         return nil
@@ -706,16 +896,19 @@ function HomeScreen:flashbackSection()
         return nil
     end
     local cleaned = fb.quote:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    local truncated = false
     if #cleaned > 152 then
         local cut = cleaned:sub(1, 152):gsub("%s+%S*$", ""):gsub("[%.,;:%-—]+$", "")
         cleaned = cut .. "…"
+        truncated = true
     end
+    local q_w = self.inner_w - S(12)
     local q_text = "“" .. cleaned .. "”"
     local q_box = TextBoxWidget:new{
         text = q_text,
         face = serifItalic(13),
         fgcolor = BLACK,
-        width = self.inner_w - S(12),
+        width = q_w,
         height = S(44),
         height_adjust = true,
         height_overflow_show_ellipsis = true,
@@ -725,17 +918,44 @@ function HomeScreen:flashbackSection()
     if fb.date and fb.date ~= "" then
         attr = attr .. "  ·  " .. fb.date
     end
+    local hint_wgt = TextWidget:new{
+        text = truncated and _("Read full ▸") or _("View ▸"),
+        face = sansBold(9),
+        fgcolor = MUTED,
+    }
+    local attr_row = splitRow(
+        q_w,
+        TextWidget:new{
+            text = attr,
+            face = sans(10),
+            fgcolor = GRAY,
+            max_width = q_w - hint_wgt:getSize().w - S(10),
+        },
+        hint_wgt
+    )
     local inner = VerticalGroup:new{
         align = "left",
         q_box,
         VerticalSpan:new{ width = S(3) },
-        TextWidget:new{ text = attr, face = sans(10), fgcolor = GRAY, max_width = self.inner_w - S(12) },
+        attr_row,
     }
-    return HorizontalGroup:new{
+    local strip = HorizontalGroup:new{
         align = "center",
         LineWidget:new{ background = BLACK, dimen = Geom:new{ w = S(2), h = inner:getSize().h } },
         HorizontalSpan:new{ width = S(10) },
         inner,
+    }
+    return Tappable:new{
+        callback = function()
+            self:showFlashbackPopup(fb)
+        end,
+        FrameContainer:new{
+            padding_top = S(2), padding_bottom = S(2),
+            padding_left = 0, padding_right = 0,
+            margin = 0, bordersize = 0, background = WHITE,
+            width = self.inner_w,
+            strip,
+        },
     }
 end
 
