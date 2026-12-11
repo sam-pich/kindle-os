@@ -165,6 +165,7 @@ function BookSearch:doSearch(query, wifi_owned)
     UIManager:show(loading)
 
     local enc_q = urlEncode(query)
+    os.remove(SEARCH_OUT)
     local script = string.format([[
         . %s 2>/dev/null || true
         HUB_URL="${HUB_URL:-http://192.168.1.50:47770}"
@@ -255,6 +256,7 @@ function BookSearch:downloadBook(book, wifi_owned)
         dest_subdir = "Books",
     })
 
+    os.remove(DL_OUT)
     local script = string.format([[
         . %s 2>/dev/null || true
         HUB_URL="${HUB_URL:-http://192.168.1.50:47770}"
@@ -285,7 +287,7 @@ function BookSearch:downloadBook(book, wifi_owned)
                 local ok, d = pcall(j.decode, f:read("*a"))
                 f:close()
                 if ok and type(d) == "table" and d.inbox_id and d.filename then
-                    io.write(d.inbox_id, "\t", d.dest_subdir or "Books", "\t", d.filename)
+                    io.write(d.inbox_id, "\t", d.dest_subdir or "Books", "\t", d.filename, "\n")
                 end
             ' > /tmp/book_dl_item.tsv 2>/dev/null || true
             IFS="$(printf '\t')" read -r IID SUB FN < /tmp/book_dl_item.tsv

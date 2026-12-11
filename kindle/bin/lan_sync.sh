@@ -13,26 +13,49 @@ AUTH_ENV="${SETTINGS_DIR}/hub_auth.env"
 QUEUE="${SETTINGS_DIR}/goodreadssync_queue.jsonl"
 DASH_CACHE="${SETTINGS_DIR}/dashboard_cache.json"
 STATUS_OUT="/tmp/lan_sync_status.json"
-LOCK_DIR="/tmp/lan_sync.lock"
 TS_HELPER="/mnt/us/koreader/bin/ts_ondemand.sh"
 EXTRACT_LUA="/mnt/us/koreader/bin/extract_knowledge.lua"
 BOOKS_DIR="/mnt/us/books"
 
-# Atomic directory lock so concurrent runs never collide
-if ! mkdir "${LOCK_DIR}" 2>/dev/null; then
+if [ "${MODE}" = "glow" ]; then
+    LOCK_DIR="/tmp/lan_sync_glow.lock"
+    LOCK_STALE=12
+    GLOW_OUT="${ARG3:-/tmp/glow_result.json}"
+else
+    LOCK_DIR="/tmp/lan_sync.lock"
+    LOCK_STALE=45
+fi
+
+# Atomic directory lock so concurrent runs never collide.
+# Interactive glow uses its own lock and waits briefly for rapid taps instead of dropping silently.
+LOCK_ACQUIRED=0
+LOCK_TRIES=0
+while [ "${LOCK_ACQUIRED}" -eq 0 ]; do
+    if mkdir "${LOCK_DIR}" 2>/dev/null; then
+        LOCK_ACQUIRED=1
+        break
+    fi
     if [ -f "${LOCK_DIR}/ts" ]; then
         OLD_TS="$(cat "${LOCK_DIR}/ts" 2>/dev/null || echo 0)"
         NOW_CHECK="$(date +%s)"
-        if [ "$((NOW_CHECK - OLD_TS))" -gt 45 ]; then
+        if [ "$((NOW_CHECK - OLD_TS))" -gt "${LOCK_STALE}" ]; then
             rm -rf "${LOCK_DIR}"
-            mkdir "${LOCK_DIR}" 2>/dev/null || exit 0
-        else
-            exit 0
+            if mkdir "${LOCK_DIR}" 2>/dev/null; then
+                LOCK_ACQUIRED=1
+                break
+            fi
         fi
+    fi
+    if [ "${MODE}" = "glow" ] && [ "${LOCK_TRIES}" -lt 15 ]; then
+        LOCK_TRIES=$((LOCK_TRIES + 1))
+        usleep 200000 2>/dev/null || sleep 1
     else
+        if [ "${MODE}" = "glow" ]; then
+            printf '{"ok":false,"error":"light command busy"}' > "${GLOW_OUT}.tmp.$$" && mv -f "${GLOW_OUT}.tmp.$$" "${GLOW_OUT}"
+        fi
         exit 0
     fi
-fi
+done
 date +%s > "${LOCK_DIR}/ts"
 
 TS_STARTED_BY_US=0
@@ -73,17 +96,21 @@ TIME_JSON="$(/usr/bin/curl -fsS --connect-timeout 1.2 --max-time 2.5 "${HUB_URL}
 if [ -n "${TIME_JSON}" ]; then
     HUB_REACHABLE=1
 elif [ -x "${TS_HELPER}" ] && [ -s /var/local/tailscale/tailscaled.state ]; then
+    TS_WAS_UP=0
+    if [ -f /tmp/tailscaled.pid ] && kill -0 "$(cat /tmp/tailscaled.pid 2>/dev/null)" 2>/dev/null; then
+        TS_WAS_UP=1
+    fi
     TS_RES="$("${TS_HELPER}" up 2>/dev/null || true)"
     case "${TS_RES}" in
         READY:proxy)
-            TS_STARTED_BY_US=1
+            [ "${TS_WAS_UP}" -eq 0 ] && TS_STARTED_BY_US=1
             HUB_URL="${TS_HUB_URL}"
             CURL_EXTRA="--proxy http://127.0.0.1:1055"
             TIME_JSON="$(/usr/bin/curl -fsS ${CURL_EXTRA} --connect-timeout 3 --max-time 6 "${HUB_URL}/v1/time" 2>/dev/null || true)"
             [ -n "${TIME_JSON}" ] && { HUB_REACHABLE=1; VIA_TAILSCALE=1; }
             ;;
         READY:tun)
-            TS_STARTED_BY_US=1
+            [ "${TS_WAS_UP}" -eq 0 ] && TS_STARTED_BY_US=1
             HUB_URL="${TS_HUB_URL}"
             TIME_JSON="$(/usr/bin/curl -fsS --connect-timeout 3 --max-time 6 "${HUB_URL}/v1/time" 2>/dev/null || true)"
             [ -n "${TIME_JSON}" ] && { HUB_REACHABLE=1; VIA_TAILSCALE=1; }
@@ -91,20 +118,32 @@ elif [ -x "${TS_HELPER}" ] && [ -s /var/local/tailscale/tailscaled.state ]; then
     esac
 fi
 
-# Fast-path interactive modes: glow / annas_search / annas_dl
+# Fast-path interactive mode: glow (never uses nested ${VAR:-{...}} because BusyBox ash closes at first '}')
 if [ "${MODE}" = "glow" ]; then
+    GLOW_TMP="${GLOW_OUT}.tmp.$$"
     if [ "${HUB_REACHABLE}" -eq 1 ] && [ -n "${HUB_TOKEN}" ]; then
-        RESP="$(/usr/bin/curl -fsS ${CURL_EXTRA} --connect-timeout 2 --max-time 5 \
+        PRESET="${ARG2:-toggle}"
+        RESP="$(/usr/bin/curl -sS ${CURL_EXTRA} --connect-timeout 2 --max-time 5 \
             -H "Authorization: Bearer ${HUB_TOKEN}" \
             -H "Content-Type: application/json" \
-            -d "{\"preset\":\"${ARG2:-toggle}\"}" \
+            -d "{\"preset\":\"${PRESET}\"}" \
             "${HUB_URL}/v1/glow" 2>/dev/null || true)"
-        if printf '%s' "${RESP}" | grep -q '"ok":true'; then
-            GLOW_OK=1
-        fi
-        printf '%s' "${RESP:-{\"ok\":false}}" > /tmp/glow_result.json
+        case "${RESP}" in
+            '{'*)
+                printf '%s' "${RESP}" > "${GLOW_TMP}"
+                ;;
+            *)
+                printf '{"ok":false,"error":"empty response from hub"}' > "${GLOW_TMP}"
+                ;;
+        esac
+    elif [ "${HUB_REACHABLE}" -eq 1 ]; then
+        printf '{"ok":false,"error":"missing hub token"}' > "${GLOW_TMP}"
     else
-        printf '{"ok":false,"error":"hub unreachable"}' > /tmp/glow_result.json
+        printf '{"ok":false,"error":"hub unreachable"}' > "${GLOW_TMP}"
+    fi
+    mv -f "${GLOW_TMP}" "${GLOW_OUT}"
+    if [ "${GLOW_OUT}" != "/tmp/glow_result.json" ]; then
+        cp -f "${GLOW_OUT}" /tmp/glow_result.json 2>/dev/null || true
     fi
     exit 0
 fi

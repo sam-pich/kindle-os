@@ -29,7 +29,6 @@ local AUTH_ENV = SETTINGS_DIR .. "/hub_auth.env"
 local DASH_CACHE = SETTINGS_DIR .. "/dashboard_cache.json"
 local QUEUE_FILE = SETTINGS_DIR .. "/goodreadssync_queue.jsonl"
 local STATUS_OUT = "/tmp/lan_sync_status.json"
-local GLOW_OUT = "/tmp/glow_result.json"
 local SCRIPT_PATH = "/mnt/us/koreader/bin/lan_sync.sh"
 local DESK_IMG = "/tmp/desk_dashboard.png"
 
@@ -41,6 +40,7 @@ local HubSync = {
     pulse_wifi_owned = false,
     pulse_waiting_wifi = false,
     pending_glow_preset = nil,
+    glow_seq = 0,
     last_status = nil,
     retry_count = 0,
     desk_mode_active = false,
@@ -144,7 +144,7 @@ local function readJsonFile(path)
     f:close()
     if not raw or raw == "" then return nil end
     local ok, parsed = pcall(json.decode, raw)
-    return (ok and type(parsed) == "table") and parsed or nil
+    return (ok and type(parsed) == "table") and stripJsonNulls(parsed) or nil
 end
 
 retry_task = function()
@@ -234,8 +234,12 @@ end
 function HubSync.runGlowNow(preset, wifi_owned_here)
     HubSync.writeAuthEnv()
     local safe_p = tostring(preset or "toggle"):gsub("[^a-z]", "")
+    if safe_p == "" then safe_p = "toggle" end
+    HubSync.glow_seq = (HubSync.glow_seq or 0) + 1
+    local out_path = string.format("/tmp/glow_result_%d_%d.json", os.time(), HubSync.glow_seq)
+    os.remove(out_path)
     local pid = ffiutil.runInSubProcess(function()
-        os.execute("/bin/sh " .. shellQuote(SCRIPT_PATH) .. " glow " .. shellQuote(safe_p) .. " >/dev/null 2>&1")
+        os.execute("/bin/sh " .. shellQuote(SCRIPT_PATH) .. " glow " .. shellQuote(safe_p) .. " " .. shellQuote(out_path) .. " >/dev/null 2>&1")
     end, false, false)
     if not pid or pid < 0 then
         if wifi_owned_here then NetworkMgr:disableWifi() end
@@ -244,15 +248,19 @@ function HubSync.runGlowNow(preset, wifi_owned_here)
     local started = os.time()
     local function pollGlow()
         if ffiutil.isSubProcessDone(pid) then
-            local res = readJsonFile(GLOW_OUT)
+            local res = readJsonFile(out_path)
+            os.remove(out_path)
             if res and res.ok then
                 UIManager:show(InfoMessage:new{
                     text = _("Room LEDs: ") .. tostring(res.label or safe_p),
                     timeout = 2,
                 })
             else
+                local detail = (res and type(res.error) == "string" and res.error ~= "")
+                    and (" (" .. res.error .. ")")
+                    or " (check home-hub)"
                 UIManager:show(InfoMessage:new{
-                    text = _("Room LEDs unreachable (check home-hub)."),
+                    text = _("Room LEDs unreachable") .. detail .. ".",
                     timeout = 2.5,
                 })
             end
@@ -265,6 +273,11 @@ function HubSync.runGlowNow(preset, wifi_owned_here)
         end
         if os.time() - started > 12 then
             pcall(ffiutil.terminateSubProcess, pid)
+            os.remove(out_path)
+            UIManager:show(InfoMessage:new{
+                text = _("Room LEDs timed out (check home-hub)."),
+                timeout = 2.5,
+            })
             if wifi_owned_here then NetworkMgr:disableWifi() end
             return
         end
@@ -274,17 +287,22 @@ function HubSync.runGlowNow(preset, wifi_owned_here)
 end
 
 function HubSync.glow(preset)
-    if NetworkMgr:isWifiOn() then
+    if NetworkMgr:isWifiOn() and NetworkMgr:isConnected() then
         HubSync.runGlowNow(preset, false)
         return
     end
     HubSync.pending_glow_preset = preset
-    HubSync.pulse_wifi_owned = true
+    if HubSync.pulse_waiting_wifi then
+        return
+    end
+    HubSync.pulse_wifi_owned = not NetworkMgr:isWifiOn()
     HubSync.pulse_waiting_wifi = true
     UIManager:unschedule(pulse_timeout_task)
     UIManager:scheduleIn(20, pulse_timeout_task)
     UIManager:show(InfoMessage:new{ text = _("Waking Wi-Fi for bedroom lights…"), timeout = 2 })
-    NetworkMgr:enableWifi()
+    if not NetworkMgr:isWifiOn() then
+        NetworkMgr:enableWifi()
+    end
 end
 
 --- Desk Mode Sleep: capture rendered Daily Brief to /tmp/desk_dashboard.png & suspend
