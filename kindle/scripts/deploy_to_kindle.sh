@@ -15,7 +15,7 @@ mkdir -p "${TMP_STAGE}/bin" "${TMP_STAGE}/patches" "${TMP_STAGE}/settings" \
          "${TMP_STAGE}/plugins/booksearch.koplugin" \
          "${TMP_STAGE}/plugins/goodreadssync.koplugin"
 
-cp -f "${DEPLOY_DIR}/koreader/defaults.persistent.lua" "${TMP_STAGE}/"
+cp -f "${DEPLOY_DIR}/koreader/defaults.custom.lua" "${TMP_STAGE}/"
 cp -f "${DEPLOY_DIR}/scripts/update_settings_and_migrate.lua" "${TMP_STAGE}/"
 cp -f "${DEPLOY_DIR}/bin/lan_sync.sh" "${DEPLOY_DIR}/bin/extract_knowledge.lua" "${TMP_STAGE}/bin/"
 cp -f "${DEPLOY_DIR}/koreader/patches/"*.lua "${TMP_STAGE}/patches/"
@@ -49,7 +49,7 @@ echo "=== 3. SYNTAX-CHECK ALL DEPLOYED LUA FILES WITH KINDLE LUAJIT ==="
 cd /mnt/us/koreader
 export LD_LIBRARY_PATH="/mnt/us/koreader/libs:${LD_LIBRARY_PATH}"
 for f in \
-    /mnt/us/koreader/defaults.persistent.lua \
+    /mnt/us/koreader/defaults.custom.lua \
     /mnt/us/koreader/patches/*.lua \
     /mnt/us/koreader/settings/gestures.lua \
     /mnt/us/koreader/settings/profiles.lua \

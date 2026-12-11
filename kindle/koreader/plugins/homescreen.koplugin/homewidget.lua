@@ -1591,7 +1591,8 @@ function HomeScreen:onGesture(ev)
     if InputContainer.onGesture(self, ev) then
         return true
     end
-    -- Swipe left/right smoothly toggles between Page 1 (Daily Brief) and Page 2 (Command Center)
+    -- Swipe left/right smoothly toggles between Page 1 (Daily Brief) and Page 2 (Command Center).
+    -- Swipe up/down on Left 40% adjusts frontlight brightness; Right 40% adjusts warmth.
     if ev.ges == "swipe" then
         if ev.direction == "west" and self.page == 1 then
             self:switchPage(2)
@@ -1601,6 +1602,24 @@ function HomeScreen:onGesture(ev)
             return true
         elseif ev.direction == "east" or ev.direction == "west" then
             return true
+        elseif (ev.direction == "north" or ev.direction == "south") and ev.pos then
+            local sw = math.max(1, Screen:getWidth())
+            local rx = ev.pos.x / sw
+            local left_z = G_defaults:readSetting("DSWIPE_ZONE_LEFT_EDGE") or { x = 0, w = 2/5 }
+            local right_z = G_defaults:readSetting("DSWIPE_ZONE_RIGHT_EDGE") or { x = 3/5, w = 2/5 }
+            if rx >= left_z.x and rx <= (left_z.x + left_z.w) then
+                if Device:hasFrontlight() then
+                    local ev_name = (ev.direction == "north") and "IncreaseFlIntensity" or "DecreaseFlIntensity"
+                    self.ui:handleEvent(Event:new(ev_name, ev))
+                end
+                return true
+            elseif rx >= right_z.x and rx <= (right_z.x + right_z.w) then
+                if Device:hasNaturalLight() then
+                    local ev_name = (ev.direction == "north") and "IncreaseFlWarmth" or "DecreaseFlWarmth"
+                    self.ui:handleEvent(Event:new(ev_name, ev))
+                end
+                return true
+            end
         end
     end
     if not_forwarded[ev.ges] then

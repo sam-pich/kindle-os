@@ -38,7 +38,7 @@ Replaced a single variable font (`Literata-VariableFont_opsz,wght.ttf`, which tr
 ### Carta 1300 Rendering & User Patches
 - **Micro-typography:** `copt_font_gamma = 18` (rich black ink density on 300 PPI Carta 1300), `copt_font_hinting = 2`, `copt_font_kerning = 3`, `copt_smooth_scaling = 1`, `copt_line_spacing = 108`, margins `24/24` H, `18` T, `16` B, `English_US.pattern` hyphenation enabled.
 - **Editorial Bottom Bar:** `Inter-Regular.ttf` 13pt, thin 4px progress bar with chapter TOC tick marks (`toc_markers = true`), chapter/book time remaining, clock, and conditional battery indicator (`battery_hide_threshold = 40`).
-- **Persistent Defaults ([`defaults.persistent.lua`](../kindle/koreader/defaults.persistent.lua)):** One-handed 80% forward / 20% backward tap zones + `DGLOBAL_REFRESH_RATE = 12`, `DNIGHTMODE_FULL_REFRESH_COUNT = 6`.
+- **Persistent Custom Defaults ([`defaults.custom.lua`](../kindle/koreader/defaults.custom.lua)):** One-handed 80% forward / 20% backward tap zones + widened 40% left/right vertical side-swipe zones for brightness and warmth (with a clean 20% center band for top/bottom menu swipes).
 - **Non-Destructive User Patches:**
   - [`2-editorial-coverbrowser.lua`](../kindle/koreader/patches/2-editorial-coverbrowser.lua): subtle rounded progress bars in Mosaic Cover Browser (`3×3` grid with % badges).
   - [`2-editorial-popup-polish.lua`](../kindle/koreader/patches/2-editorial-popup-polish.lua): clean 90%/88% width framing for Dictionary and Footnote popups.
@@ -59,8 +59,8 @@ Replaced outdated 1913 GCIDE and 2014 CIA Factbook with 4 prioritized StarDict d
 | Input | Action |
 |---|---|
 | **Tap Right 80% / Left 20%** | Next page / Previous page (comfortable one-handed) |
-| **Left Edge Swipe Up / Down** | Frontlight Brightness + / − |
-| **Right Edge Swipe Up / Down** | Frontlight Warmth + / − |
+| **Left Side (40%) Swipe Up / Down** | Frontlight Brightness + / − (proportional to swipe distance) |
+| **Right Side (40%) Swipe Up / Down** | Frontlight Warmth + / − (proportional to swipe distance) |
 | **Top Edge Swipe Right / Left** | Next Chapter / Previous Chapter |
 | **Bottom Edge Swipe Right / Left** | Skim Widget / Jump to Previous Location |
 | **Corner Taps (TL / TR / BL / BR)** | Daily Brief / Toggle Bookmark / Night Mode / Frontlight Dialog |
