@@ -31,6 +31,14 @@ local BookSearch = WidgetContainer:extend{
     is_doc_only = false,
 }
 
+local function stripJsonNulls(v)
+    if type(v) == "userdata" then return nil end
+    if type(v) == "table" then
+        for k, val in pairs(v) do v[k] = stripJsonNulls(val) end
+    end
+    return v
+end
+
 local function shellQuote(s)
     return "'" .. tostring(s or ""):gsub("'", "'\\''") .. "'"
 end
@@ -189,6 +197,7 @@ function BookSearch:doSearch(query, wifi_owned)
         local raw = f and f:read("*a") or ""
         if f then f:close() end
         local pok, data = pcall(json.decode, raw)
+        if pok and type(data) == "table" then data = stripJsonNulls(data) end
         if not pok or type(data) ~= "table" or data.error then
             UIManager:show(InfoMessage:new{ text = (type(data) == "table" and data.error) or _("No response from hub."), timeout = 3 })
             if wifi_owned then NetworkMgr:disableWifi() end

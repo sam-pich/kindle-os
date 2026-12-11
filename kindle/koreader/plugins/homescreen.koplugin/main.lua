@@ -5,7 +5,7 @@ Features:
   * Page 1: Editorial Daily Brief (Ottawa weather, Google Calendar, Daily Highlight Flashback,
     Reading Streak & Inbox badge, Continue Reading hero card, one-tap Desk Mode sleep).
   * Page 2 (Swipe Left): Command Center (Recent Books shelf, Bedroom Glow LED controls,
-    Quick Tools: Anna's Archive Search, Articles, Sunday Magazine, OPDS, Vocab Review, Tailscale).
+    Quick Tools: Book Catalog Search, Articles, Sunday Magazine, OPDS, Vocab Review, Tailscale).
   * Automatic Desk Mode screensaver restore & gentle auto-Pulse Sync on wake when stale.
 ]]
 
@@ -154,7 +154,7 @@ end
 function Home:addToMainMenu(menu_items)
     menu_items.homescreen = {
         text = _("Daily Brief Home"),
-        sorting_hint = "filemanager_settings",
+        sorting_hint = self.ui.document and "more_tools" or "filemanager_settings",
         sub_item_table = {
             {
                 text = _("Open Daily Brief now"),

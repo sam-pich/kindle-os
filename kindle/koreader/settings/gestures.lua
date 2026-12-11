@@ -5,7 +5,7 @@ return {
     gesture_fm = {
         tap_top_left_corner = { homescreen_show = true },
         tap_top_right_corner = { homescreen_pulse_sync = true },
-        tap_left_bottom_corner = Device:hasFrontlight() and { toggle_nightmode = true } or nil,
+        tap_left_bottom_corner = Device:hasFrontlight() and { night_mode = true } or nil,
         tap_right_bottom_corner = { book_search_open = true },
         hold_top_left_corner = { homescreen_pulse_sync = true },
         hold_top_right_corner = { homescreen_desk_mode = true },
@@ -24,7 +24,7 @@ return {
         -- Corner taps: high-frequency reading shortcuts
         tap_top_left_corner = { homescreen_show = true },
         tap_top_right_corner = { toggle_bookmark = true },
-        tap_left_bottom_corner = { toggle_nightmode = true },
+        tap_left_bottom_corner = { night_mode = true },
         tap_right_bottom_corner = Device:hasFrontlight() and { show_frontlight_dialog = true } or nil,
         -- Corner holds: Hub & power actions
         hold_top_left_corner = { homescreen_pulse_sync = true },

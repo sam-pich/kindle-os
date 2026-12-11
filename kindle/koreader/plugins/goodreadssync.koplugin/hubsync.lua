@@ -96,6 +96,18 @@ function HubSync.queueCount()
     return n
 end
 
+local function stripJsonNulls(v)
+    if type(v) == "userdata" then
+        return nil
+    end
+    if type(v) == "table" then
+        for k, val in pairs(v) do
+            v[k] = stripJsonNulls(val)
+        end
+    end
+    return v
+end
+
 function HubSync.readDashboardCache()
     local f = io.open(DASH_CACHE, "r")
     if not f then return nil end
@@ -104,7 +116,7 @@ function HubSync.readDashboardCache()
     if not raw or raw == "" then return nil end
     local ok, data = pcall(json.decode, raw)
     if ok and type(data) == "table" then
-        return data
+        return stripJsonNulls(data)
     end
     return nil
 end

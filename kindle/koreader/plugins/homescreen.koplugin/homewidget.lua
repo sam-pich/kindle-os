@@ -573,7 +573,7 @@ function HomeScreen:eventRowWidget(ev)
 
     local loc_wgt = nil
     local loc_w = 0
-    if ev.location and ev.location ~= "" then
+    if type(ev.location) == "string" and ev.location ~= "" then
         loc_wgt = TextWidget:new{
             text = ev.location,
             face = sans(11),
@@ -705,13 +705,18 @@ function HomeScreen:flashbackSection()
     if type(fb) ~= "table" or type(fb.quote) ~= "string" or fb.quote == "" then
         return nil
     end
-    local q_text = "“" .. fb.quote:gsub("%s+", " ") .. "”"
+    local cleaned = fb.quote:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    if #cleaned > 152 then
+        local cut = cleaned:sub(1, 152):gsub("%s+%S*$", ""):gsub("[%.,;:%-—]+$", "")
+        cleaned = cut .. "…"
+    end
+    local q_text = "“" .. cleaned .. "”"
     local q_box = TextBoxWidget:new{
         text = q_text,
         face = serifItalic(13),
         fgcolor = BLACK,
         width = self.inner_w - S(12),
-        height = S(42),
+        height = S(44),
         height_adjust = true,
         height_overflow_show_ellipsis = true,
         line_height = 0.14,
@@ -878,22 +883,22 @@ end
 
 -- PAGE 2: Command Center Sections -----------------------------------------
 
-function HomeScreen:recentShelfSection()
+function HomeScreen:recentShelfSection(max_cov_h)
     local books = self.recent_books or {}
     local hdr = splitRow(self.inner_w, label(_("Recent Reads")), label(_("Tap to open"), MUTED))
     if #books == 0 then
         return VerticalGroup:new{
             align = "left",
             hdr,
-            VerticalSpan:new{ width = S(8) },
+            VerticalSpan:new{ width = S(6) },
             TextWidget:new{ text = _("No recent books yet."), face = serifItalic(13), fgcolor = GRAY },
         }
     end
     local n = math.min(4, #books)
-    local gap = S(14)
-    local slot_w = math.floor((self.inner_w - (n - 1) * gap) / 4)
-    local cov_w = math.min(slot_w - S(4), S(96))
-    local cov_h = math.floor(cov_w * 3 / 2)
+    local gap = S(12)
+    local slot_w = math.floor((self.inner_w - 3 * gap) / 4)
+    local cov_h = math.max(S(68), math.min(max_cov_h or S(104), math.floor((slot_w - S(6)) * 3 / 2)))
+    local cov_w = math.floor(cov_h * 2 / 3)
 
     local row = HorizontalGroup:new{ align = "top" }
     for i = 1, n do
@@ -905,7 +910,7 @@ function HomeScreen:recentShelfSection()
             VerticalGroup:new{
                 align = "center",
                 cov,
-                VerticalSpan:new{ width = S(5) },
+                VerticalSpan:new{ width = S(4) },
                 TextWidget:new{
                     text = b.title or "",
                     face = sansBold(10),
@@ -931,7 +936,7 @@ function HomeScreen:recentShelfSection()
     return VerticalGroup:new{
         align = "left",
         hdr,
-        VerticalSpan:new{ width = S(10) },
+        VerticalSpan:new{ width = S(8) },
         row,
     }
 end
@@ -939,7 +944,7 @@ end
 function HomeScreen:glowSection()
     local gap = S(10)
     local btn_w = math.floor((self.inner_w - 3 * gap) / 4)
-    local btn_h = S(42)
+    local btn_h = S(36)
     local row = HorizontalGroup:new{
         align = "center",
         pillButton(_("Lights Off"), function() HubSync.glow("off") end, true, btn_w, btn_h),
@@ -953,16 +958,16 @@ function HomeScreen:glowSection()
     return VerticalGroup:new{
         align = "left",
         splitRow(self.inner_w, label(_("Bedroom Lights · glow-web")), label(_("One-tap"), MUTED)),
-        VerticalSpan:new{ width = S(10) },
+        VerticalSpan:new{ width = S(7) },
         row,
     }
 end
 
 function HomeScreen:quickToolsSection()
     local fm = self.ui
-    local gap = S(12)
+    local gap = S(10)
     local col_w = math.floor((self.inner_w - gap) / 2)
-    local btn_h = S(46)
+    local btn_h = S(38)
 
     local function showTailscaleStatus()
         local h = io.popen("/mnt/us/koreader/bin/ts_ondemand.sh status 2>&1")
@@ -977,7 +982,7 @@ function HomeScreen:quickToolsSection()
     local row1 = HorizontalGroup:new{
         align = "center",
         pillButton(_("Book Catalog Search"), function()
-            UIManager:broadcastEvent(Event:new("OpenBookSearch"))
+            fm:handleEvent(Event:new("OpenBookSearch"))
         end, true, col_w, btn_h),
         HorizontalSpan:new{ width = gap },
         pillButton(_("Clipped Articles"), function()
@@ -1008,11 +1013,11 @@ function HomeScreen:quickToolsSection()
     return VerticalGroup:new{
         align = "left",
         label(_("Quick Tools & Discovery")),
-        VerticalSpan:new{ width = S(10) },
+        VerticalSpan:new{ width = S(7) },
         row1,
-        VerticalSpan:new{ width = S(10) },
+        VerticalSpan:new{ width = S(8) },
         row2,
-        VerticalSpan:new{ width = S(10) },
+        VerticalSpan:new{ width = S(8) },
         row3,
     }
 end
@@ -1026,10 +1031,11 @@ function HomeScreen:statsStripSection()
     local hl_n = hst.highlights_total or 0
     local voc_n = hst.vocab_total or 0
 
+    local week_str = (week_m >= 60) and string.format("%.1fh", week_m / 60) or string.format("%dm", week_m)
     local cols = {
         { string.format("%dd", streak), _("STREAK") },
         { string.format("%dm", today_m), _("TODAY") },
-        { string.format("%.1fh", week_m / 60), _("7-DAY") },
+        { week_str, _("7-DAY") },
         { tostring(hl_n), _("HIGHLIGHTS") },
         { tostring(voc_n), _("VOCAB") },
     }
@@ -1038,7 +1044,7 @@ function HomeScreen:statsStripSection()
     for _, c in ipairs(cols) do
         local cell = VerticalGroup:new{
             align = "center",
-            TextWidget:new{ text = c[1], face = serifBold(20), fgcolor = BLACK },
+            TextWidget:new{ text = c[1], face = serifBold(18), fgcolor = BLACK },
             VerticalSpan:new{ width = S(2) },
             TextWidget:new{ text = c[2], face = sansBold(9), fgcolor = GRAY },
         }
@@ -1050,7 +1056,7 @@ function HomeScreen:statsStripSection()
     return VerticalGroup:new{
         align = "left",
         label(_("Reading & Knowledge Sync")),
-        VerticalSpan:new{ width = S(8) },
+        VerticalSpan:new{ width = S(6) },
         row,
     }
 end
@@ -1079,7 +1085,7 @@ function HomeScreen:navBar(is_page2)
     end
 
     local cell_w = math.floor(self.dimen.w / #items)
-    local icon_size = S(24)
+    local icon_size = S(22)
     local row = HorizontalGroup:new{}
     for _, item in ipairs(items) do
         table.insert(row, Tappable:new{
@@ -1089,7 +1095,7 @@ function HomeScreen:navBar(is_page2)
                 VerticalGroup:new{
                     align = "center",
                     IconWidget:new{ icon = item[1], width = icon_size, height = icon_size },
-                    VerticalSpan:new{ width = S(1) },
+                    VerticalSpan:new{ width = S(2) },
                     TextWidget:new{ text = item[2], face = sansBold(10) },
                 },
             },
@@ -1123,32 +1129,59 @@ function HomeScreen:build()
     local inner_col
 
     if is_p2 then
-        local shelf = self:recentShelfSection()
+        -- Measure every fixed section FIRST so Recent Reads shelf scales cleanly and NEVER overflows!
+        local p2_top = S(14)
+        local p2_gap = S(10)
         local glow = self:glowSection()
         local tools = self:quickToolsSection()
         local stats = self:statsStripSection()
+        local nav_h = nav_widget:getSize().h
+        local fixed_h = p2_top
+            + self.header_widget:getSize().h
+            + S(8) + S(1) + p2_gap      -- rule under header
+            + p2_gap + S(1) + p2_gap    -- rule under shelf
+            + glow:getSize().h
+            + p2_gap + S(1) + p2_gap    -- rule under glow
+            + tools:getSize().h
+            + p2_gap + S(1) + p2_gap    -- rule under tools
+            + stats:getSize().h
+            + S(12)
+        local avail_shelf_h = self.dimen.h - nav_h - fixed_h
+        local max_cov_h = math.max(S(70), math.min(S(124), avail_shelf_h - S(54)))
+        local shelf = self:recentShelfSection(max_cov_h)
+
+        -- Distribute remaining vertical slack evenly across section gaps for museum-grade balance
+        local used_base = p2_top + self.header_widget:getSize().h + S(8) + S(1)
+            + shelf:getSize().h + S(1) + glow:getSize().h + S(1)
+            + tools:getSize().h + S(1) + stats:getSize().h
+        local target_inner_h = self.dimen.h - nav_h
+        local free_slack = math.max(0, target_inner_h - used_base - 8 * p2_gap)
+        -- Split slack into 9 vertical breathing bands (between rules + bottom breathing pad)
+        local extra = math.floor(free_slack / 9)
+        local g = p2_gap + extra
+
         local body = VerticalGroup:new{
             align = "left",
-            VerticalSpan:new{ width = pad_top },
+            VerticalSpan:new{ width = p2_top },
             self.header_widget,
-            VerticalSpan:new{ width = gap_sm },
+            VerticalSpan:new{ width = S(8) },
             rule(),
-            VerticalSpan:new{ width = gap_md },
+            VerticalSpan:new{ width = g },
             shelf,
-            VerticalSpan:new{ width = gap_md },
+            VerticalSpan:new{ width = g },
             rule(),
-            VerticalSpan:new{ width = gap_md },
+            VerticalSpan:new{ width = g },
             glow,
-            VerticalSpan:new{ width = gap_md },
+            VerticalSpan:new{ width = g },
             rule(),
-            VerticalSpan:new{ width = gap_md },
+            VerticalSpan:new{ width = g },
             tools,
-            VerticalSpan:new{ width = gap_md },
+            VerticalSpan:new{ width = g },
             rule(),
-            VerticalSpan:new{ width = gap_md },
+            VerticalSpan:new{ width = g },
             stats,
         }
-        local leftover = math.max(0, self.dimen.h - body:getSize().h - nav_widget:getSize().h)
+        local leftover = math.max(0, target_inner_h - body:getSize().h)
         inner_col = VerticalGroup:new{
             align = "left",
             body,
@@ -1171,25 +1204,42 @@ function HomeScreen:build()
             rule(),
         }
 
-        local bottom_block = VerticalGroup:new{ align = "left" }
-        if fb_widget then
-            table.insert(bottom_block, rule())
-            table.insert(bottom_block, VerticalSpan:new{ width = S(9) })
-            table.insert(bottom_block, fb_widget)
-            table.insert(bottom_block, VerticalSpan:new{ width = S(9) })
+        local function makeBottomBlock(include_fb)
+            local bb = VerticalGroup:new{ align = "left" }
+            if include_fb and fb_widget then
+                table.insert(bb, rule())
+                table.insert(bb, VerticalSpan:new{ width = S(8) })
+                table.insert(bb, fb_widget)
+                table.insert(bb, VerticalSpan:new{ width = S(8) })
+            end
+            table.insert(bb, rule())
+            table.insert(bb, VerticalSpan:new{ width = gap_sm })
+            table.insert(bb, reading_widget)
+            table.insert(bb, VerticalSpan:new{ width = gap_sm })
+            return bb
         end
-        table.insert(bottom_block, rule())
-        table.insert(bottom_block, VerticalSpan:new{ width = gap_sm })
-        table.insert(bottom_block, reading_widget)
-        table.insert(bottom_block, VerticalSpan:new{ width = gap_md })
 
+        local bottom_block = makeBottomBlock(true)
+        local nav_h = nav_widget:getSize().h
         local avail_sched_h = self.dimen.h
             - top_block:getSize().h
             - bottom_block:getSize().h
-            - nav_widget:getSize().h
+            - nav_h
             - 2 * gap_md
 
-        local sched_widget = self:scheduleSection(math.max(S(110), avail_sched_h))
+        -- If flashback quote squeezes schedule too tightly, omit it cleanly rather than overflowing
+        if fb_widget and avail_sched_h < S(115) then
+            fb_widget:free()
+            fb_widget = nil
+            bottom_block = makeBottomBlock(false)
+            avail_sched_h = self.dimen.h
+                - top_block:getSize().h
+                - bottom_block:getSize().h
+                - nav_h
+                - 2 * gap_md
+        end
+
+        local sched_widget = self:scheduleSection(math.max(S(60), avail_sched_h))
         local leftover = math.max(0, avail_sched_h - sched_widget:getSize().h)
 
         inner_col = VerticalGroup:new{
