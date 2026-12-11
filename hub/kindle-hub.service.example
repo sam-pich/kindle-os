@@ -1,0 +1,23 @@
+[Unit]
+Description=Kindle Hub (LAN/Tailscale Time Sync, Weather, Calendar, Inbox, OPDS, Clipper & Notes)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=KINDLE_HUB_TZ=America/Toronto
+Environment=KINDLE_HUB_CITY=Ottawa
+Environment=KINDLE_HUB_LAT=45.43
+Environment=KINDLE_HUB_LON=-75.66
+Environment=KINDLE_HUB_BIND=0.0.0.0
+Environment=KINDLE_HUB_PORT=47770
+# Optional: comma-separated CIDR allowlist (default: 127.0.0.0/8,192.168.0.0/16,10.0.0.0/8,100.64.0.0/10)
+# Environment=KINDLE_HUB_ALLOW_NETS=127.0.0.0/8,192.168.1.0/24,100.64.0.0/10
+# Environment=KINDLE_HUB_SELF_EMAIL=you@example.com
+ExecStart=/usr/bin/python3 %h/kindle-os/hub/kindle_hub.py
+Restart=always
+RestartSec=3
+MemoryMax=128M
+
+[Install]
+WantedBy=default.target

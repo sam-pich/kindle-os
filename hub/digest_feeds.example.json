@@ -1,0 +1,51 @@
+[
+  {
+    "name": "Aeon Essays",
+    "url": "https://aeon.co/feed.rss",
+    "category": "Philosophy & Ideas",
+    "max_items": 3,
+    "enabled": true
+  },
+  {
+    "name": "Psyche",
+    "url": "https://psyche.co/feed",
+    "category": "Psychology",
+    "max_items": 2,
+    "enabled": true
+  },
+  {
+    "name": "Works in Progress",
+    "url": "https://worksinprogress.substack.com/feed",
+    "category": "Deep Dives",
+    "max_items": 2,
+    "enabled": true
+  },
+  {
+    "name": "Quanta Magazine",
+    "url": "https://api.quantamagazine.org/feed/",
+    "category": "Science & Math",
+    "max_items": 2,
+    "enabled": true
+  },
+  {
+    "name": "Astral Codex Ten",
+    "url": "https://www.astralcodexten.com/feed",
+    "category": "Essays",
+    "max_items": 2,
+    "enabled": true
+  },
+  {
+    "name": "Paul Graham Essays",
+    "url": "http://www.aaronsw.com/2002/feeds/pgessays.rss",
+    "category": "Essays",
+    "max_items": 1,
+    "enabled": true
+  },
+  {
+    "name": "Farnam Street",
+    "url": "https://fs.blog/feed/",
+    "category": "Mental Models",
+    "max_items": 2,
+    "enabled": true
+  }
+]

@@ -1,0 +1,17 @@
+# Persistent OS-level Dropbear SSH on Kindle (port 22, key-only, survives KOReader restarts)
+Host kindle
+    HostName 192.168.1.61
+    Port 22
+    User root
+    IdentityFile ~/.ssh/id_ed25519
+    IdentitiesOnly yes
+    ConnectTimeout 5
+
+# KOReader built-in SSH plugin fallback (port 2222)
+Host kindle-ko
+    HostName 192.168.1.61
+    Port 2222
+    User root
+    IdentityFile ~/.ssh/id_ed25519
+    IdentitiesOnly yes
+    ConnectTimeout 5

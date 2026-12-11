@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""Unified `kindle` CLI on home-hub for managing your jailbroken Paperwhite 6 + kindle-hub.
+
+Usage:
+  kindle status                     Show Hub, Kindle reachability, inbox, streak, Goodreads, Glow
+  kindle push <file> [--dir Books|Philosophy|Academic-PDFs|Articles] [--pdf autocrop|scan-boost|reflow]
+  kindle clip <url> [--title "..."] Clip web/Substack/ArXiv article -> EPUB -> Kindle Inbox
+  kindle search "<query>"           Search Open Catalogs (Project Gutenberg & Internet Archive) via kindle-hub
+  kindle get "<query>" [--pick 0]   Search, download & queue top EPUB to Kindle Inbox
+  kindle digest                     Generate Weekly Sunday Long-Read Magazine EPUB & queue now
+  kindle glow <off|bedtime|reading|bright|toggle|status>
+  kindle sync                       Trigger Pulse Sync immediately on awake Kindle over SSH
+  kindle backup                     Pull full backup snapshot from Kindle to ~/kindle-backup/
+  kindle restore <backup.tar.gz>    Restore KOReader DBs/settings from a backup archive
+  kindle tailscale-login [authkey]  Authenticate Kindle's on-demand off-LAN Tailscale VPN
+  kindle ssh [cmd...]               SSH into Kindle (uses persistent OS-level port 22 fallback)
+  kindle notes                      List synced per-book Markdown highlights & Anki vocab deck
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import socket
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+
+HUB_URL = os.environ.get("KINDLE_HUB_URL", "http://127.0.0.1:47770")
+TOKEN_PATH = Path.home() / ".config" / "kindle-hub" / "token"
+KINDLE_HOST = os.environ.get("KINDLE_HOST", "192.168.1.61")
+KINDLE_PORT = 22
+NOTES_DIR = Path.home() / "kindle-notes"
+BACKUP_DIR = Path.home() / "kindle-backup"
+
+
+def get_token() -> str:
+    return TOKEN_PATH.read_text(encoding="utf-8").strip()
+
+
+def api_req(method: str, path: str, body=None, raw_bytes: bytes | None = None, timeout: int = 90) -> dict:
+    headers = {"Authorization": f"Bearer {get_token()}"}
+    data = None
+    if raw_bytes is not None:
+        data = raw_bytes
+        headers["Content-Type"] = "application/octet-stream"
+    elif body is not None:
+        data = json.dumps(body).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(f"{HUB_URL}{path}", data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", "replace")
+        sys.exit(f"HTTP {exc.code}: {err_body}")
+
+
+def kindle_online(timeout: float = 1.5) -> bool:
+    for port in (22, 2222):
+        try:
+            with socket.create_connection((KINDLE_HOST, port), timeout=timeout):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def ssh_cmd(remote_cmd: list[str] | None = None, interactive: bool = False):
+    cmd = ["ssh", "kindle"]
+    if remote_cmd:
+        cmd.extend(remote_cmd)
+    if interactive:
+        os.execvp("ssh", cmd)
+    return subprocess.run(cmd, check=False)
+
+
+def cmd_status(_args):
+    online = kindle_online()
+    st = api_req("GET", "/v1/dashboard")
+    w = st.get("weather") or {}
+    gr = st.get("goodreads") or {}
+    inbox = st.get("inbox") or {}
+    stats = st.get("stats") or {}
+    print(f"Kindle ({KINDLE_HOST}):  {'ONLINE (Wi-Fi/SSH up)' if online else 'ASLEEP / Wi-Fi off (async Inbox active)'}")
+    print(f"Hub Web UI:              http://<hub-ip>:47770/  |  OPDS: /opds")
+    print(f"Weather:                 {w.get('city','Ottawa')} {w.get('temp','--')}C · {w.get('condition','')}")
+    print(f"Goodreads:               {gr.get('label','?')} (pending: {gr.get('hub_pending',0)})")
+    print(f"Inbox Pending:           {inbox.get('pending_count', 0)} item(s)")
+    for it in inbox.get("items", []):
+        print(f"  - [{it['dest_subdir']}/] {it['filename']} ({round(it['size']/1024)} KB)")
+    print(f"Reading Streak:          {stats.get('streak_days',0)}d · Today {stats.get('today_mins',0)}m · 7d {stats.get('week_mins',0)}m")
+    print(f"Knowledge Synced:        {stats.get('highlights_total',0)} highlights · {stats.get('vocab_total',0)} vocab words")
+    if online:
+        r = subprocess.run(
+            ["ssh", "kindle", "gasgauge-info -c 2>/dev/null; cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null; /mnt/us/koreader/bin/ts_ondemand.sh status 2>/dev/null"],
+            capture_output=True, text=True, timeout=8,
+        )
+        lines = [l.strip() for l in r.stdout.splitlines() if l.strip()]
+        if lines:
+            print(f"Device Live:             {' | '.join(lines)}")
+
+
+def cmd_push(args):
+    p = Path(args.file).expanduser().resolve()
+    if not p.is_file():
+        sys.exit(f"File not found: {p}")
+    dest = args.dir or ("Academic-PDFs" if p.suffix.lower() == ".pdf" else "Books")
+    qs = urllib.parse.urlencode({"filename": p.name, "dest_subdir": dest, "pdf_mode": args.pdf})
+    print(f"Staging {p.name} -> {dest}/ (pdf_mode={args.pdf})...")
+    res = api_req("POST", f"/v1/inbox/upload?{qs}", raw_bytes=p.read_bytes(), timeout=300)
+    print(f"Queued in Inbox: id={res['id']} ({round(res['size']/1024)} KB)")
+    if kindle_online() and not args.no_sync:
+        print("Kindle is awake — triggering immediate pull...")
+        subprocess.run(["ssh", "kindle", "/mnt/us/koreader/bin/lan_sync.sh inbox"], check=False)
+        print("Delivered to Kindle!")
+    else:
+        print("Kindle will auto-pull this on next Pulse Sync.")
+
+
+def cmd_clip(args):
+    print(f"Clipping {args.url} -> EPUB...")
+    res = api_req("POST", "/v1/clip", body={"url": args.url, "title": args.title or ""}, timeout=60)
+    print(f"Clipped & queued: Articles/{res['filename']} ({round(res['size']/1024)} KB)")
+    if kindle_online():
+        subprocess.run(["ssh", "kindle", "/mnt/us/koreader/bin/lan_sync.sh inbox"], check=False)
+        print("Delivered immediately to awake Kindle!")
+
+
+def cmd_search(args):
+    q = " ".join(args.query)
+    res = api_req("GET", "/v1/catalog/search?" + urllib.parse.urlencode({"q": q}), timeout=35)
+    items = res.get("results") or []
+    print(f"Found {len(items)} result(s) for '{q}':")
+    for idx, b in enumerate(items[:15]):
+        print(f"  [{idx:2d}] {b['ext'].upper():4s} {b['size']:>8s}  {b['title'][:62]}  — {b['author'][:25]} ({b['source']})")
+
+
+def cmd_get(args):
+    q = " ".join(args.query)
+    res = api_req("GET", "/v1/catalog/search?" + urllib.parse.urlencode({"q": q}), timeout=35)
+    items = res.get("results") or []
+    if not items:
+        sys.exit("No results found.")
+    pick = items[min(args.pick, len(items) - 1)]
+    print(f"Downloading [{pick['ext'].upper()} {pick['size']}]: {pick['title']}...")
+    dl = api_req("POST", "/v1/catalog/download", body={
+        "download_url": pick["download_url"],
+        "title": pick["title"],
+        "author": pick["author"],
+        "dest_subdir": args.dir or ("Academic-PDFs" if pick["ext"] == "pdf" else "Books"),
+    }, timeout=180)
+    print(f"Queued to Kindle Inbox: {dl['dest_subdir']}/{dl['filename']} ({round(dl['size']/1024)} KB)")
+    if kindle_online():
+        subprocess.run(["ssh", "kindle", "/mnt/us/koreader/bin/lan_sync.sh inbox"], check=False)
+        print("Delivered immediately to awake Kindle!")
+
+
+def cmd_digest(_args):
+    print("Compiling Weekly Sunday Long-Read Magazine EPUB...")
+    res = api_req("POST", "/v1/digest/generate", body={}, timeout=180)
+    print(f"Generated Magazine/{res['filename']} ({res['articles']} articles, {round(res['size']/1024)} KB):")
+    for t in res.get("titles", []):
+        print(f"  · {t}")
+    if kindle_online():
+        subprocess.run(["ssh", "kindle", "/mnt/us/koreader/bin/lan_sync.sh inbox"], check=False)
+        print("Delivered immediately to awake Kindle!")
+
+
+def cmd_glow(args):
+    if args.preset == "status":
+        print(json.dumps(api_req("GET", "/v1/glow"), indent=2))
+    else:
+        print(json.dumps(api_req("POST", "/v1/glow", body={"preset": args.preset}), indent=2))
+
+
+def cmd_sync(_args):
+    if not kindle_online():
+        sys.exit("Kindle is asleep / Wi-Fi off. Wake Kindle or tap Sync on Daily Brief.")
+    subprocess.run(["ssh", "kindle", "/mnt/us/koreader/bin/lan_sync.sh all && cat /tmp/lan_sync_status.json; echo ''"], check=False)
+
+
+def cmd_backup(_args):
+    if not kindle_online():
+        sys.exit("Kindle is asleep / Wi-Fi off.")
+    stamp = datetime.now().strftime("%Y-%m-%d_%H%M")
+    out = BACKUP_DIR / f"kindle-manual-{stamp}.tar.gz"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("wb") as f:
+        r = subprocess.run(
+            ["ssh", "kindle", "cd /mnt/us/koreader && tar -czf - settings.reader.lua history.lua settings/ patches/ bin/ plugins/homescreen.koplugin plugins/booksearch.koplugin plugins/goodreadssync.koplugin 2>/dev/null"],
+            stdout=f, check=False,
+        )
+    if r.returncode != 0 or out.stat().st_size == 0:
+        sys.exit("Backup failed")
+    print(f"Saved backup: {out} ({round(out.stat().st_size/1024)} KB)")
+
+
+def cmd_restore(args):
+    bk = Path(args.archive).expanduser().resolve()
+    if not bk.is_file():
+        sys.exit(f"Backup not found: {bk}")
+    if not kindle_online():
+        sys.exit("Kindle is asleep / Wi-Fi off.")
+    print(f"Restoring {bk.name} to Kindle /mnt/us/koreader/ ...")
+    with bk.open("rb") as f:
+        r = subprocess.run(["ssh", "kindle", "tar -xzf - -C /mnt/us/koreader/"], stdin=f, check=False)
+    if r.returncode != 0:
+        sys.exit("Restore failed")
+    print("Restored! Restart KOReader to pick up restored state.")
+
+
+def cmd_ts_login(args):
+    if not kindle_online():
+        sys.exit("Kindle is asleep / Wi-Fi off.")
+    if args.authkey:
+        ssh_cmd(["/mnt/us/koreader/bin/ts_ondemand.sh", "auth", args.authkey], interactive=True)
+    else:
+        print("Starting Tailscale interactive login on Kindle (open the login URL printed below)...")
+        ssh_cmd(["/mnt/us/koreader/bin/ts_ondemand.sh", "login"], interactive=True)
+
+
+def cmd_notes(_args):
+    books = sorted((NOTES_DIR / "books").glob("*.md")) if (NOTES_DIR / "books").is_dir() else []
+    print(f"Synced Book Notes ({len(books)}) in {NOTES_DIR / 'books'}:")
+    for p in books[:30]:
+        print(f"  - {p.name} ({round(p.stat().st_size/1024, 1)} KB)")
+    tsv = NOTES_DIR / "vocab" / "anki_deck.tsv"
+    if tsv.is_file():
+        lines = [l for l in tsv.read_text(encoding="utf-8").splitlines() if l.strip()]
+        print(f"Anki Vocab Deck: {tsv} ({len(lines)} words)")
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="kindle", description="Kindle Paperwhite 6 + kindle-hub CLI")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("status").set_defaults(func=cmd_status)
+
+    p_push = sub.add_parser("push")
+    p_push.add_argument("file")
+    p_push.add_argument("--dir", default=None)
+    p_push.add_argument("--pdf", default="none", choices=["none", "autocrop", "scan-boost", "reflow"])
+    p_push.add_argument("--no-sync", action="store_true")
+    p_push.set_defaults(func=cmd_push)
+
+    p_clip = sub.add_parser("clip")
+    p_clip.add_argument("url")
+    p_clip.add_argument("--title", default="")
+    p_clip.set_defaults(func=cmd_clip)
+
+    p_search = sub.add_parser("search")
+    p_search.add_argument("query", nargs="+")
+    p_search.set_defaults(func=cmd_search)
+
+    p_get = sub.add_parser("get")
+    p_get.add_argument("query", nargs="+")
+    p_get.add_argument("--pick", type=int, default=0)
+    p_get.add_argument("--dir", default=None)
+    p_get.set_defaults(func=cmd_get)
+
+    sub.add_parser("digest").set_defaults(func=cmd_digest)
+
+    p_glow = sub.add_parser("glow")
+    p_glow.add_argument("preset", choices=["off", "bedtime", "reading", "bright", "toggle", "status"])
+    p_glow.set_defaults(func=cmd_glow)
+
+    sub.add_parser("sync").set_defaults(func=cmd_sync)
+    sub.add_parser("backup").set_defaults(func=cmd_backup)
+
+    p_res = sub.add_parser("restore")
+    p_res.add_argument("archive")
+    p_res.set_defaults(func=cmd_restore)
+
+    p_ts = sub.add_parser("tailscale-login")
+    p_ts.add_argument("authkey", nargs="?", default=None)
+    p_ts.set_defaults(func=cmd_ts_login)
+
+    p_ssh = sub.add_parser("ssh")
+    p_ssh.add_argument("remote", nargs="*")
+    p_ssh.set_defaults(func=lambda a: ssh_cmd(a.remote or None, interactive=True))
+
+    sub.add_parser("notes").set_defaults(func=cmd_notes)
+
+    args = ap.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
